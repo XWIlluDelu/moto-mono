@@ -1,0 +1,19 @@
+# This orphan branch deliberately stores only the curated documentation snapshot.
+/*
+!/.gitignore
+!/README.md
+!/docdoki/
+/docdoki/*
+!/docdoki/northstar.md
+!/docdoki/spec_abstract.md
+!/docdoki/specs/
+/docdoki/specs/*
+!/docdoki/specs/quote-only-patch.md
+!/docdoki/specs/reproducible-build.md
+!/docdoki/specs/terminal-symbol-patch.md
+!/docdoki/specs/terminal-width-policy.md
+!/docdoki/notes/
+/docdoki/notes/*
+!/docdoki/notes/maple-comparison.md
+!/docdoki/notes/problems-and-lessons.md
+!/docdoki/notes/quote-investigation.md
