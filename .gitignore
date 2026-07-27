@@ -1,0 +1,19 @@
+# Local development and agent state.
+/.venv/
+/.pi-subagents/
+/agent-tooling/
+/docdoki/private/
+/previews/
+__pycache__/
+*.py[cod]
+
+# The public GitHub repository is a minimal .7 binary release. Keep the full
+# local research workspace and historical material out of the public commit.
+/artifacts/quote-only/
+/docdoki/
+/evidence/
+/history/
+/research/
+/sources/
+/tools/
+/requirements.txt
