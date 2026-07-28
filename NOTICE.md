@@ -17,7 +17,7 @@ is not affiliated with, sponsored by, or endorsed by either organization.
 
 ## Public-release boundary
 
-This repository intentionally contains only the current `.7` terminal-font
+This repository intentionally contains only the current `.8` terminal-font
 artifacts, their checksum manifest, and the documentation and license material
 needed to install and redistribute them. It does not publish local development
 inputs, historical experiments, browser diagnostics, agent transcripts, or

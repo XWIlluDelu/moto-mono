@@ -7,7 +7,7 @@
 __pycache__/
 *.py[cod]
 
-# The public GitHub repository is a minimal .7 binary release. Keep the full
+# The public GitHub repository is a minimal .8 binary release. Keep the full
 # local research workspace and historical material out of the public commit.
 /artifacts/quote-only/
 /docdoki/
