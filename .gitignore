@@ -2,18 +2,9 @@
 /.venv/
 /.pi-subagents/
 /agent-tooling/
-/docdoki/private/
 /previews/
 __pycache__/
 *.py[cod]
 
-# The public GitHub repository is a minimal .8 binary release. Keep the full
-# local research workspace and historical material out of the public commit.
-/artifacts/quote-only/
-/docdoki/
-/evidence/
+# Retired local investigations that are intentionally not part of the public archive.
 /history/
-/research/
-/sources/
-/tools/
-/requirements.txt

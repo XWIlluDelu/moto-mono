@@ -2,23 +2,32 @@
 
 ## MOTO MONO SC
 
-MOTO MONO SC is a Modified Version of Noto Sans Mono CJK SC 2.004.
-The embedded upstream source-font notice is:
+MOTO MONO SC is a Modified Version of Noto Sans Mono CJK SC 2.004. The embedded
+upstream source-font notice is:
 
 > Copyright © 2014-2021 Adobe (http://www.adobe.com/).
 
 The released primary family and PostScript names are `MOTO MONO SC` and
-`MOTOMonoSC-*`; they do not use the upstream Noto family name. The release
-is distributed under the SIL Open Font License 1.1 in
+`MOTOMonoSC-*`; they do not use the upstream Noto family name. The release is
+distributed under the SIL Open Font License 1.1 in
 [`LICENSE-OFL-1.1.txt`](LICENSE-OFL-1.1.txt).
 
 Adobe and Google are acknowledged only as upstream contributors. This project
 is not affiliated with, sponsored by, or endorsed by either organization.
 
-## Public-release boundary
+## Retained research inputs
 
-This repository intentionally contains only the current `.8` terminal-font
-artifacts, their checksum manifest, and the documentation and license material
-needed to install and redistribute them. It does not publish local development
-inputs, historical experiments, browser diagnostics, agent transcripts, or
-other research workspace material.
+The source TTCs in `sources/` are the Noto inputs used to build the release and
+are covered by the OFL above. The compact Ghostty/uucode source excerpts in
+`research/ghostty-v1.3.1-width-policy/` retain their MIT license; the same
+directory retains the Unicode data license for the copied Unicode 17 files.
+Each input set has a SHA-256 manifest and its provenance is documented in that
+directory's README.
+
+## Archive boundary
+
+This repository preserves the material needed to install, audit, rebuild, and
+understand release 0.800: source inputs, policy evidence, build and verification
+code, visual witnesses, documentation, licenses, and release binaries. It does
+not preserve superseded experiments, browser-specific diagnostics, development
+environments, or agent state.

@@ -1,0 +1,9 @@
+# Runtime dependencies for the project builders and verifiers.
+fonttools==4.63.0
+uharfbuzz==0.55.0
+websockets==16.0
+
+# Independent rasterizer and image writer for the cell-grid renders and the
+# FreeType advance witness in tools/verify_terminal_symbols.py.
+freetype-py==2.5.1
+pillow==12.3.0
