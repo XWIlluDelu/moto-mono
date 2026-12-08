@@ -1,87 +1,87 @@
 # MOTO MONO SC
 
-MOTO MONO SC is a terminal-oriented derivative of **Noto Sans Mono CJK SC
-2.004**. Release **0.800 (`.8`)** preserves Noto's CJK coverage while replacing
-proportional horizontal metrics with a whole-font terminal contract for
-Ghostty's Unicode 17 width policy.
+**MOTO MONO SC 1.0.0** adapts **Noto Sans Mono CJK SC 2.004** for mixed
+Simplified Chinese and code in terminals following Ghostty 1.3.1's Unicode 17
+width policy. It keeps Noto's 44,810-code-point coverage while fixing two-cell
+symbol collisions, covered `U+FE0E`/`U+FE0F` variation widths, and misplaced
+Latin combining accents on both lowercase and tall letters. It ships as
+Regular (400) and Bold (700) OpenType fonts.
 
-The current release is self-contained: it includes the input fonts, pinned
-width-policy evidence, builder, independent verifier, visual witnesses, and
-published binaries. Historical experiments that do not constrain this release
-are deliberately not retained.
+## Download and install
 
-## Install
+Download the `v1.0.0` release payload (`MOTOMonoSC-Regular.otf`,
+`MOTOMonoSC-Bold.otf`, `SHA256SUMS`, `LICENSE-OFL-1.1.txt`, `NOTICE.md`) from
+the [GitHub Release (`v1.0.0`)](https://github.com/XWIlluDelu/moto-mono/releases/tag/v1.0.0),
+or use the version-pinned direct release links:
 
-Install Regular and Bold into the user font directory, refresh the cache, and
-select the independent family name in Ghostty:
+- [MOTOMonoSC-Regular.otf](https://github.com/XWIlluDelu/moto-mono/releases/download/v1.0.0/MOTOMonoSC-Regular.otf)
+- [MOTOMonoSC-Bold.otf](https://github.com/XWIlluDelu/moto-mono/releases/download/v1.0.0/MOTOMonoSC-Bold.otf)
+- [SHA256SUMS](https://github.com/XWIlluDelu/moto-mono/releases/download/v1.0.0/SHA256SUMS) (verify with `sha256sum -c SHA256SUMS`)
+
+On Linux (Fontconfig), run from the directory containing the downloaded `.otf`
+files:
 
 ```sh
 mkdir -p ~/.local/share/fonts/MOTO-MONO-SC
-cp artifacts/terminal-symbols/MOTOMonoSC-*.otf ~/.local/share/fonts/MOTO-MONO-SC/
+cp ./MOTOMonoSC-*.otf ~/.local/share/fonts/MOTO-MONO-SC/
 fc-cache -f ~/.local/share/fonts/MOTO-MONO-SC
 ```
+
+If installing from a local repository checkout, run `cd artifacts/terminal-symbols` first.
+
+Select the family in Ghostty and start a new Ghostty process:
 
 ```ini
 font-family = "MOTO MONO SC"
 ```
 
-Start a new Ghostty process after replacing an already-loaded font file.
+> **Upgrading from an older quote-only build (`2.004+motomono.1`):** if old
+> `MOTOMonoSC-*.otf` files exist in another font directory, delete them and
+> re-run `fc-cache -f`. Both builds share the same family and PostScript names,
+> and Fontconfig prefers the older build's higher `head.fontRevision` (`2.004`
+> vs. `1.000`) when both are present.
 
-## Width contract
+## Supported widths and scope
 
-The ASCII cell is 500 font units. Every horizontal glyph advance is exactly
-one of three tiers:
+Every horizontal OpenType `hmtx` advance is `0`, `500`, or `1000` units
+(CFF1 charstring widths can differ in PostScript contexts):
 
-- **0 units** for Ghostty zero-width mappings and layout-only glyphs;
-- **500 units** for one terminal cell;
-- **1000 units** for two terminal cells, including CJK ideographs and explicit
-  full-width punctuation.
+| Width | Advance (`hmtx`) | Examples |
+|---|---:|---|
+| 0 cells | `0` | Latin combining marks over short and tall bases (`m̀ x́ M̀ H́ h̀`) |
+| 1 cell | `500` | ASCII, curly quotes (`‘’ “”`), punctuation/math/arrows (`— … → ≤ ✓`), 10 default-wide + `U+FE0E` (`⚽︎ 〰︎ ㊗︎`) |
+| 2 cells | `1000` | CJK ideographs & full-width punctuation (`中 。 ，`), bare & `U+FE0F` emoji forms (`⚽ ⚽️ 〰️`) |
 
-The release keeps all source cmap mappings and variation sequences, splits
-shared source glyphs when their mapped code points require incompatible widths,
-and makes horizontal width-changing OpenType features no-ops. It is a
-**horizontal terminal** font: inherited vertical layout is outside this
-contract, and uncovered emoji remains fallback-owned.
+Horizontal terminal layout only: inherited vertical `vert`/`vrt2` is untouched,
+uncovered emoji stays fallback-owned, and general multi-scalar grapheme
+ligatures (such as uncomposed double Hangul Choseong `ᄀᄀ`) are out of scope.
+
+- **Observations:** [`tools/verify_terminal_symbols.py`](tools/verify_terminal_symbols.py)
+  independently checks `hmtx` advances, cmap/UVS, FreeType geometry/rasterization
+  (250 ppem non-overlap and non-clipping), HarfBuzz shaping across 8 languages,
+  and all 257 attached Bopomofo pairs. Live Linux Ghostty 1.4.0 cursor probing
+  confirmed 1 cell for curly quotes and the 10 covered default-wide `U+FE0E`
+  sequences and 2 cells for `中` and `。`; Ghostty 1.3.1 widths were checked
+  against the pinned tables in [`research/ghostty-v1.3.1-width-policy/`](research/ghostty-v1.3.1-width-policy/)
+  (no Ghostty 1.3.1 binary or Windows/macOS font-selection test was run).
+- **Details:** [`docdoki/`](docdoki/) (design contracts & rationale),
+  [`tools/symbol_policy.py`](tools/symbol_policy.py) (68 reviewed symbols),
+  [`research/`](research/) (width audit & Maple comparison),
+  [`evidence/symbol-grid/`](evidence/symbol-grid/) (rendered witnesses).
 
 ## Verify or rebuild
 
-Create an isolated environment, verify all retained inputs, and run the
-independent acceptance check:
-
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 (cd sources && sha256sum -c SHA256SUMS)
 (cd research/ghostty-v1.3.1-width-policy && sha256sum -c SHA256SUMS)
 (cd artifacts/terminal-symbols && sha256sum -c SHA256SUMS)
-.venv/bin/python tools/verify_terminal_symbols.py
+.venv/bin/python tools/verify_terminal_symbols.py   # rebuild: tools/build_terminal_symbols.py
 ```
-
-Rebuilding uses only the retained source fonts and policy inputs. It rewrites
-the release artifacts, so run it only in a clean checkout or inspect the diff
-before keeping a rebuilt result:
-
-```sh
-.venv/bin/python tools/build_terminal_symbols.py
-.venv/bin/python tools/verify_terminal_symbols.py
-```
-
-`docdoki/` contains the maintained contract and design rationale. The
-`research/` directory records the pinned Ghostty/Unicode policy inputs and the
-explicit Maple comparison; `evidence/` contains checksumed visual witnesses.
-
-## Included fonts
-
-| File | SHA-256 |
-|---|---|
-| `artifacts/terminal-symbols/MOTOMonoSC-Regular.otf` | `fb801c999825e19d23ca2a27ee278f76c3c6266e013aefae063251938342b00b` |
-| `artifacts/terminal-symbols/MOTOMonoSC-Bold.otf` | `64b3563c84184e3e625bdf1015d97b777c61d9a88b714a2c34b6d205993f84fc` |
 
 ## License and notices
 
-The fonts are Font Software under the **SIL Open Font License 1.1**; see
-[`LICENSE-OFL-1.1.txt`](LICENSE-OFL-1.1.txt). They are a modified version of
-Noto Sans Mono CJK SC 2.004 and retain the upstream Adobe copyright and
-designer credits. MOTO MONO SC is an independent font name; this project is not
-affiliated with or endorsed by Adobe or Google. See [`NOTICE.md`](NOTICE.md)
-for attribution and third-party research-input notices.
+Font Software under **SIL Open Font License 1.1** ([`LICENSE-OFL-1.1.txt`](LICENSE-OFL-1.1.txt)).
+Modified version of Noto Sans Mono CJK SC 2.004 retaining Adobe copyright and
+designer credits; not affiliated with or endorsed by Adobe or Google. See
+[`NOTICE.md`](NOTICE.md) for full attribution and research-input notices.

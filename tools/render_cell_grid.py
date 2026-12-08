@@ -19,6 +19,7 @@ import sys
 
 import freetype
 from PIL import Image, ImageDraw
+import uharfbuzz as hb
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -87,20 +88,70 @@ def render_row(
     return placements
 
 
+def render_shaped_row(
+    image: Image.Image,
+    face: freetype.Face,
+    hb_font: hb.Font,
+    text: str,
+    origin: tuple[int, int],
+) -> None:
+    """Draw one HarfBuzz-shaped row using the font's own advances and offsets."""
+    left, baseline = origin
+    buffer = hb.Buffer()
+    buffer.add_str(text)
+    buffer.guess_segment_properties()
+    hb.shape(hb_font, buffer)
+    pen_x = 0.0
+    for info, pos in zip(buffer.glyph_infos, buffer.glyph_positions):
+        face.load_glyph(info.codepoint, freetype.FT_LOAD_RENDER)
+        slot = face.glyph
+        bitmap = slot.bitmap
+        if bitmap.width and bitmap.rows:
+            glyph = Image.new("L", (bitmap.width, bitmap.rows))
+            glyph.putdata(bytes(bitmap.buffer))
+            patch = Image.new("RGB", glyph.size, INK)
+            x_draw = left + round((pen_x + pos.x_offset) / 64.0) + slot.bitmap_left
+            y_draw = baseline - round(pos.y_offset / 64.0) - slot.bitmap_top
+            image.paste(patch, (x_draw, y_draw), glyph)
+        pen_x += pos.x_advance
+
+
+def shaped_columns(path: Path, line: str, em_pixels: int) -> int:
+    name, _, index = str(path).partition("#")
+    hb_face = hb.Face(Path(name).read_bytes(), int(index) if index else 0)
+    hb_font = hb.Font(hb_face)
+    hb_font.scale = (em_pixels * 64, em_pixels * 64)
+    buffer = hb.Buffer()
+    buffer.add_str(line)
+    buffer.guess_segment_properties()
+    hb.shape(hb_font, buffer)
+    cell_px = ascii_cell(load_face(path, em_pixels))
+    total = sum(pos.x_advance for pos in buffer.glyph_positions) / 64.0
+    return max(1, round(total / cell_px))
+
+
 def render(
     fonts: list[tuple[str, Path]],
     lines: list[str],
     em_pixels: int,
     output: Path,
+    shaped: bool = False,
 ) -> dict[str, int]:
     cells_for = codepoint_cells
     label_width = max(120, 9 * max(len(name) for name, _ in fonts))
-    columns = max(
-        sum(cells_for(ord(char)) for char in line) for line in lines
-    )
+    if shaped:
+        columns = max(
+            shaped_columns(path, line, em_pixels)
+            for _, path in fonts
+            for line in lines
+        )
+    else:
+        columns = max(
+            sum(cells_for(ord(char)) for char in line) for line in lines
+        )
     font_cells = [ascii_cell(load_face(path, em_pixels)) for _, path in fonts]
     max_cell = max(font_cells)
-    row_height = int(em_pixels * 1.6)
+    row_height = int(em_pixels * (1.85 if shaped else 1.6))
     margin = 24
     width = label_width + columns * max_cell + 2 * margin
     height = margin + len(fonts) * len(lines) * row_height + margin
@@ -112,6 +163,12 @@ def render(
     for name, path in fonts:
         face = load_face(path, em_pixels)
         font_cell = ascii_cell(face)
+        hb_font = None
+        if shaped:
+            file_name, _, index = str(path).partition("#")
+            hb_face = hb.Face(Path(file_name).read_bytes(), int(index) if index else 0)
+            hb_font = hb.Font(hb_face)
+            hb_font.scale = (em_pixels * 64, em_pixels * 64)
         overflowing = 0
         for line in lines:
             grid_left = label_width + margin
@@ -121,18 +178,22 @@ def render(
                 draw.line([(x, top), (x, bottom)], fill=GRID)
             draw.line([(grid_left, bottom), (grid_left + columns * font_cell, bottom)], fill=GRID)
             baseline = y + int(row_height * 0.72)
-            placements = render_row(
-                image, face, line, (grid_left, baseline), font_cell, cells_for
-            )
-            for placement in placements:
-                if placement.cells > 1:
-                    x = grid_left + placement.column * font_cell
-                    draw.line(
-                        [(x, top + 2), (x + placement.cells * font_cell, top + 2)],
-                        fill=CELL_RUN, width=2,
-                    )
-                if placement.overflow_left or placement.overflow_right:
-                    overflowing += 1
+            if shaped:
+                assert hb_font is not None
+                render_shaped_row(image, face, hb_font, line, (grid_left, baseline))
+            else:
+                placements = render_row(
+                    image, face, line, (grid_left, baseline), font_cell, cells_for
+                )
+                for placement in placements:
+                    if placement.cells > 1:
+                        x = grid_left + placement.column * font_cell
+                        draw.line(
+                            [(x, top + 2), (x + placement.cells * font_cell, top + 2)],
+                            fill=CELL_RUN, width=2,
+                        )
+                    if placement.overflow_left or placement.overflow_right:
+                        overflowing += 1
             draw.text((margin, y + row_height // 2 - 6), name, fill=LABEL)
             y += row_height
         overflow_counts[name] = overflowing
@@ -147,6 +208,8 @@ def main() -> None:
                         help="font to render, repeatable")
     parser.add_argument("--line", action="append", required=True, help="text line, repeatable")
     parser.add_argument("--size", type=int, default=48, help="em size in pixels")
+    parser.add_argument("--shaped", action="store_true",
+                        help="render with HarfBuzz shaping for combining marks and UVS sequences")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -154,9 +217,10 @@ def main() -> None:
     for item in args.font:
         label, _, path = item.partition("=")
         fonts.append((label, Path(path).expanduser()))
-    counts = render(fonts, args.line, args.size, args.out)
-    for label, overflowing in counts.items():
-        print(f"{label}: {overflowing} overflowing characters")
+    counts = render(fonts, args.line, args.size, args.out, shaped=args.shaped)
+    if not args.shaped:
+        for label, overflowing in counts.items():
+            print(f"{label}: {overflowing} overflowing characters")
     print(args.out)
 
 

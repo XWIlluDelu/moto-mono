@@ -20,6 +20,7 @@ import math
 import sys
 
 import freetype
+from PIL import Image, ImageChops
 import uharfbuzz as hb
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTCollection, TTFont
@@ -40,7 +41,7 @@ POLICY_MANIFEST = POLICY_ROOT / "SHA256SUMS"
 SCALAR_WIDTHS = POLICY_ROOT / "scalar-widths-17.0.bin"
 EMOJI_VARIATION_DATA = POLICY_ROOT / "emoji-variation-sequences-17.0.txt"
 FACE_INDEX = 7
-RELEASE_VERSION = "0.800"
+RELEASE_VERSION = "1.000"
 LANGUAGES = ("und", "en", "zh", "zh-cn", "zh-tw", "zh-hk", "ja", "ko")
 SCALAR_FLAGS = (
     hb.BufferFlags.PRESERVE_DEFAULT_IGNORABLES
@@ -162,8 +163,11 @@ def oracle_emoji_bases() -> frozenset[int]:
 
 
 def oracle_variation_cells(codepoint: int, selector: int) -> int:
-    if selector == 0xFE0F and codepoint in oracle_emoji_bases():
-        return 2
+    if codepoint in oracle_emoji_bases():
+        if selector == 0xFE0E:
+            return 1
+        if selector == 0xFE0F:
+            return 2
     return oracle_cells(codepoint)
 
 
@@ -248,8 +252,9 @@ def shape(
     lang: str,
     features: dict[str, int] | None = None,
     flags: hb.BufferFlags = hb.BufferFlags.DEFAULT,
+    face_index: int = 0,
 ) -> list[tuple[int, int, int, int]]:
-    font = _shaper(path)
+    font = _shaper(path, face_index)
     buffer = hb.Buffer()
     buffer.add_str(text)
     buffer.guess_segment_properties()
@@ -287,14 +292,16 @@ def table_key(table) -> tuple[int, int, int, int]:
 
 def check_identity(font: TTFont, style: str, cell: int) -> None:
     postscript_name = f"MOTOMonoSC-{style}"
+    expected_version = float(RELEASE_VERSION)
     assert font["name"].getDebugName(1) == "MOTO MONO SC"
     assert font["name"].getDebugName(2) == style
+    assert font["name"].getDebugName(3) == f"MOTOMonoSC:{RELEASE_VERSION};{postscript_name}"
     assert font["name"].getDebugName(4) == f"MOTO MONO SC {style}"
     assert font["name"].getDebugName(6) == postscript_name
     assert font["name"].getDebugName(5).startswith(
         f"Version {RELEASE_VERSION};"
     )
-    assert math.isclose(font["head"].fontRevision, 0.8, abs_tol=1e-4)
+    assert math.isclose(font["head"].fontRevision, expected_version, abs_tol=1e-4)
     assert font["OS/2"].achVendID == "    "
     assert font["maxp"].numGlyphs == 65535
 
@@ -303,7 +310,7 @@ def check_identity(font: TTFont, style: str, cell: int) -> None:
     assert cff.fontNames == [postscript_name], cff.fontNames
     assert top.FamilyName == "MOTO MONO SC", top.FamilyName
     assert top.FullName == f"MOTO MONO SC {style}", top.FullName
-    assert math.isclose(top.CIDFontVersion, 0.8, abs_tol=1e-6)
+    assert math.isclose(top.CIDFontVersion, expected_version, abs_tol=1e-6)
     assert_metadata(font, cell)
 
 
@@ -334,16 +341,31 @@ def check_cmap_coverage(font: TTFont, style: str) -> None:
         codepoint for codepoint in oracle_emoji_bases()
         if codepoint in fork_cmap
     )
+    cell = font["hmtx"][fork_cmap[0x20]][0]
     assert {codepoint for codepoint, _ in uvs[0xFE0E]} == set(covered_bases)
     assert {codepoint for codepoint, _ in uvs[0xFE0F]} == set(covered_bases)
-    assert all(glyph is None for _, glyph in uvs[0xFE0E])
+
+    wide_fe0e = 0
+    for codepoint, glyph in uvs[0xFE0E]:
+        if oracle_cells(codepoint) == 2:
+            assert glyph is not None, hex(codepoint)
+            assert font["hmtx"][glyph][0] == cell, (style, hex(codepoint), glyph)
+            wide_fe0e += 1
+        else:
+            assert oracle_cells(codepoint) == 1, hex(codepoint)
+            assert glyph is None, hex(codepoint)
+    assert wide_fe0e == 10, (style, wide_fe0e)
+
+    narrow_fe0f = 0
     for codepoint, glyph in uvs[0xFE0F]:
         if oracle_cells(codepoint) == 1:
             assert glyph is not None, hex(codepoint)
-            assert font["hmtx"][glyph][0] == 2 * font["hmtx"][fork_cmap[0x20]][0]
+            assert font["hmtx"][glyph][0] == 2 * cell, (style, hex(codepoint), glyph)
+            narrow_fe0f += 1
         else:
             assert oracle_cells(codepoint) == 2, hex(codepoint)
             assert glyph is None, hex(codepoint)
+    assert narrow_fe0f == 55, (style, narrow_fe0f)
 
 
 def check_width_contract(font: TTFont, style: str, cell: int) -> None:
@@ -419,11 +441,12 @@ def check_private_remaps(font: TTFont, style: str) -> None:
     }
     source_layout = verifier_layout_glyphs(source)
     fork_layout = verifier_layout_glyphs(font)
+    latin_mark_slots = {fork_cmap[cp] for cp in (0x0300, 0x0301, 0x030C)}
     assert destinations.isdisjoint(source_layout), (
         style, sorted(destinations & source_layout)[:8]
     )
-    assert destinations.isdisjoint(fork_layout), (
-        style, sorted(destinations & fork_layout)[:8]
+    assert (destinations - latin_mark_slots).isdisjoint(fork_layout), (
+        style, sorted((destinations - latin_mark_slots) & fork_layout)[:8]
     )
 
     source_uvs = variation_table(source).uvsDict
@@ -541,7 +564,8 @@ def check_scalar_shaping(path: Path, font: TTFont, style: str, cell: int) -> Non
 
 
 def check_variation_shaping(path: Path, font: TTFont, style: str, cell: int) -> None:
-    for selector, entries in variation_table(font).uvsDict.items():
+    uvs = variation_table(font).uvsDict
+    for selector, entries in uvs.items():
         for codepoint, _ in entries:
             expected = oracle_variation_cells(codepoint, selector) * cell
             for language in LANGUAGES:
@@ -559,6 +583,207 @@ def check_variation_shaping(path: Path, font: TTFont, style: str, cell: int) -> 
                     style, language, hex(codepoint), hex(selector),
                     actual, expected,
                 )
+
+    # Explicitly verify all 10 covered default-wide bases preserve 2-cell
+    # default and FE0F widths while narrowing FE0E to 1 cell without overhang.
+    glyph_set = font.getGlyphSet()
+    wide_fe0e = [
+        (codepoint, glyph)
+        for codepoint, glyph in uvs[0xFE0E]
+        if oracle_cells(codepoint) == 2
+    ]
+    assert len(wide_fe0e) == 10, (style, wide_fe0e)
+    for codepoint, glyph in wide_fe0e:
+        assert glyph is not None, hex(codepoint)
+        pen = BoundsPen(glyph_set)
+        glyph_set[glyph].draw(pen)
+        assert pen.bounds is not None, (style, hex(codepoint), glyph)
+        x_min, _, x_max, _ = pen.bounds
+        assert x_min >= 0 and x_max <= cell, (
+            style, hex(codepoint), glyph, x_min, x_max
+        )
+        for language in LANGUAGES:
+            bare = sum(
+                adv for _, adv, _, _ in shape(
+                    path, chr(codepoint), language, {"dlig": 0}, SCALAR_FLAGS
+                )
+            )
+            fe0e = sum(
+                adv for _, adv, _, _ in shape(
+                    path, chr(codepoint) + "\uFE0E", language, {"dlig": 0},
+                    hb.BufferFlags.PRESERVE_DEFAULT_IGNORABLES,
+                )
+            )
+            fe0f = sum(
+                adv for _, adv, _, _ in shape(
+                    path, chr(codepoint) + "\uFE0F", language, {"dlig": 0},
+                    hb.BufferFlags.PRESERVE_DEFAULT_IGNORABLES,
+                )
+            )
+            assert (bare, fe0e, fe0f) == (2 * cell, cell, 2 * cell), (
+                style, language, hex(codepoint), (bare, fe0e, fe0f)
+            )
+
+
+def _positioned_ink(
+    path: Path,
+    font: TTFont,
+    text: str,
+    face_index: int = 0,
+    language: str = "en",
+) -> list[tuple[str, int, tuple[float, float, float, float] | None]]:
+    glyph_order = font.getGlyphOrder()
+    glyph_set = font.getGlyphSet()
+    pen_x = 0
+    positioned: list[tuple[str, int, tuple[float, float, float, float] | None]] = []
+    for gid, x_adv, x_off, y_off in shape(path, text, language, face_index=face_index):
+        glyph = glyph_order[gid]
+        pen = BoundsPen(glyph_set)
+        glyph_set[glyph].draw(pen)
+        if pen.bounds is None:
+            bounds = None
+        else:
+            bx0, by0, bx1, by1 = pen.bounds
+            bounds = (
+                pen_x + x_off + bx0,
+                y_off + by0,
+                pen_x + x_off + bx1,
+                y_off + by1,
+            )
+        positioned.append((glyph, x_adv, bounds))
+        pen_x += x_adv
+    return positioned
+
+
+def _raster_overlap_250(
+    path: Path,
+    text: str,
+    ascent: int,
+    upem: int,
+    language: str = "en",
+) -> tuple[int, int, int]:
+    """Per-glyph FreeType alpha>=128 check at 250 ppem after HarfBuzz shaping."""
+    ppem = 250
+    scale = ppem * 64 / upem
+    shaped = shape(path, text, language)
+    assert len(shaped) == 2, (text, shaped)
+    ft_face = freetype.Face(str(path))
+    ft_face.set_char_size(ppem * 64)
+    width, height, origin_x, baseline = 360, 440, 60, 350
+
+    def render_mask(gid: int, pen_x: float, x_off: float, y_off: float) -> tuple[Image.Image, int]:
+        ft_face.load_glyph(gid, freetype.FT_LOAD_RENDER)
+        slot = ft_face.glyph
+        bm = slot.bitmap
+        canvas = Image.new("L", (width, height), 0)
+        top_above_baseline = 0
+        if bm.width and bm.rows:
+            glyph_img = Image.frombytes("L", (bm.width, bm.rows), bytes(bm.buffer))
+            glyph_img = glyph_img.point(lambda p: 255 if p >= 128 else 0)
+            x = origin_x + round((pen_x + x_off) * scale / 64.0) + slot.bitmap_left
+            y_top = round(y_off * scale / 64.0) + slot.bitmap_top
+            top_above_baseline = y_top
+            canvas.paste(glyph_img, (x, baseline - y_top))
+        return canvas, top_above_baseline
+
+    (gid0, adv0, xoff0, yoff0), (gid1, _, xoff1, yoff1) = shaped
+    base_img, _ = render_mask(gid0, 0.0, xoff0, yoff0)
+    mark_img, mark_top_px = render_mask(gid1, adv0, xoff1, yoff1)
+    overlap_px = ImageChops.darker(base_img, mark_img).histogram()[255]
+    mark_px = mark_img.histogram()[255]
+    ascent_px = math.ceil(ascent * ppem / upem)
+    assert mark_top_px <= ascent_px, (text, mark_top_px, ascent_px)
+    return overlap_px, mark_px, mark_top_px
+
+
+def check_combining_marks(font: TTFont, path: Path, style: str, cell: int) -> None:
+    """Verify Latin combining mark ink (short & tall bases) and all 257 Bopomofo pairs."""
+    cmap = font.getBestCmap()
+    ascent = font["hhea"].ascent
+    upem = font["head"].unitsPerEm
+    marks = (0x0300, 0x0301, 0x0304, 0x0307, 0x030C)
+    for codepoint in marks:
+        glyph = cmap[codepoint]
+        assert font["hmtx"][glyph][0] == 0, (style, hex(codepoint), font["hmtx"][glyph])
+
+    # Verify short, uppercase, and ascender Latin bases followed by a second letter.
+    triplet_cases = (
+        "m\u0300n", "x\u0301b", "m\u0304n", "m\u0307n", "m\u030Cn",
+        "M\u0300N", "H\u0301B", "M\u0304N", "H\u0307B", "M\u030CN",
+        "h\u0300n", "f\u0301b", "b\u0304n", "d\u0307n", "k\u030Cn",
+        "l\u0300n", "t\u0301n",
+    )
+    for text in triplet_cases:
+        positioned = _positioned_ink(path, font, text)
+        assert len(positioned) == 3, (style, text, positioned)
+        (_, adv0, b0), (_, adv1, b1), (_, adv2, b2) = positioned
+        assert (adv0, adv1, adv2) == (cell, 0, cell), (style, text, (adv0, adv1, adv2))
+        assert b0 is not None and b1 is not None and b2 is not None, (style, text)
+        mx0, my0, mx1, my1 = b1
+        mark_center = (mx0 + mx1) / 2
+        assert abs(mark_center - cell / 2) <= 5, (style, text, mark_center, b1)
+        assert 0 <= mx0 and mx1 <= cell, (style, text, b1)
+        assert mx1 < b2[0], (style, text, mx1, b2[0])
+        assert my0 > b0[3], (style, text, my0, b0[3])
+        assert my1 <= ascent, (style, text, my1, ascent)
+
+    # Sweep all unprecomposed ASCII letters (A-Z, a-z) x all 5 above marks.
+    swept = 0
+    for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz":
+        for cp in marks:
+            text = ch + chr(cp)
+            positioned = _positioned_ink(path, font, text)
+            if len(positioned) != 2:
+                continue  # NFC-precomposed glyph
+            swept += 1
+            (_, adv0, b0), (_, adv1, b1) = positioned
+            assert (adv0, adv1) == (cell, 0), (style, text, (adv0, adv1))
+            assert b0 is not None and b1 is not None, (style, text)
+            mx0, my0, mx1, my1 = b1
+            assert 0 <= mx0 and mx1 <= cell, (style, text, b1)
+            assert my0 > b0[3], (style, text, my0, b0[3])
+            assert my1 <= ascent, (style, text, my1, ascent)
+    assert swept == 208, (style, swept)
+
+    # Confirm 0 pixel overlap and non-clipping at 250 ppem (FreeType alpha>=128).
+    for text in (
+        "M\u0300", "H\u0301", "h\u0300", "m\u0300", "x\u0301",
+        "f\u0301", "M\u0304", "H\u0307", "M\u030C", "h\u030C",
+    ):
+        overlap_px, mark_px, _ = _raster_overlap_250(path, text, ascent, upem)
+        assert mark_px > 0 and overlap_px == 0, (style, text, overlap_px, mark_px)
+
+    # Confirm all 257 previously attached encoded Bopomofo pairs retain exact
+    # positioned mark ink identical to untouched Noto source.
+    source_path = SOURCES / f"NotoSansCJK-{style}.ttc"
+    source = source_face(style)
+    rev_source: dict[str, list[int]] = {}
+    for cp, glyph in source.getBestCmap().items():
+        rev_source.setdefault(glyph, []).append(cp)
+
+    pair_count = 0
+    for lookup_index in (0, 1):
+        subtable = source["GPOS"].table.LookupList.Lookup[lookup_index].SubTable[0]
+        for base_glyph in subtable.BaseCoverage.glyphs:
+            for base_cp in rev_source.get(base_glyph, ()):
+                for mark_glyph in subtable.MarkCoverage.glyphs:
+                    for mark_cp in rev_source.get(mark_glyph, ()):
+                        pair_count += 1
+                        text = chr(base_cp) + chr(mark_cp)
+                        src_pos = _positioned_ink(
+                            source_path, source, text, face_index=FACE_INDEX, language="zh-tw"
+                        )
+                        fork_pos = _positioned_ink(
+                            path, font, text, face_index=0, language="zh-tw"
+                        )
+                        assert len(src_pos) == 2 and len(fork_pos) == 2, (
+                            style, text, src_pos, fork_pos
+                        )
+                        assert fork_pos[1][2] == src_pos[1][2], (
+                            style, hex(base_cp), hex(mark_cp),
+                            fork_pos[1][2], src_pos[1][2],
+                        )
+    assert pair_count == 257, (style, pair_count)
 
 
 def check_cluster_shaping(path: Path, style: str, cell: int) -> None:
@@ -612,11 +837,12 @@ def main() -> None:
         check_no_active_horizontal_gpos_advance(font, style)
         check_scalar_shaping(path, font, style, cell)
         check_variation_shaping(path, font, style, cell)
+        check_combining_marks(font, path, style, cell)
         check_cluster_shaping(path, style, cell)
         shaped_matches_grid(path, style, cell)
         print(
             f"{style}: {len(POLICY)} reviewed; "
-            f"0/1/2-cell cmap, UVS, geometry, metadata and shaping PASS"
+            f"0/1/2-cell cmap, UVS, combining marks, geometry, metadata and shaping PASS"
         )
     print("whole-font horizontal terminal contract: PASS")
 

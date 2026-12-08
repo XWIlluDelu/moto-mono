@@ -13,10 +13,11 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 from typing import Callable
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTCollection
 
 ROOT = Path(__file__).resolve().parent.parent
-FONT = ROOT / "artifacts/quote-only/MOTOMonoSC-Regular.otf"
+FONT = ROOT / "sources/noto-cjk-2.004/NotoSansCJK-Regular.ttc"
+FACE_INDEX = 7  # Noto Sans Mono CJK SC in the NotoSansCJK TTC.
 REPORT_MD = ROOT / "research/width-mismatches.md"
 REPORT_TSV = ROOT / "research/width-mismatches.tsv"
 POLICY = ROOT / "research/ghostty-v1.3.1-width-policy"
@@ -38,16 +39,16 @@ GHOSTTY_TAG = "v1.3.1"
 GHOSTTY_COMMIT = "332b2aefc6e72d363aa93ab6ecfc86eeeeb5ed28"
 GHOSTTY_UUCODE_HASH = "uucode-0.2.0-ZZjBPqZVVABQepOqZHR7vV_NcaN-wats0IB6o-Exj6m9"
 
-# These lock the current approved quote-only artifact against the retained
-# policy inputs. Updating any one requires an intentional policy review, not a
-# silently different host Unicode table.
+# These lock the upstream Noto Sans Mono CJK SC 2.004 source face against the
+# retained policy inputs. Updating any one requires an intentional policy
+# review, not a silently different host Unicode table.
 GOLDEN_COUNTS = {
-    "rows": 1188,
-    "exact_two": 795,
-    "ambiguous_two": 620,
-    "punctuation": 17,
+    "rows": 1192,
+    "exact_two": 799,
+    "ambiguous_two": 624,
+    "punctuation": 21,
 }
-NARROW_PATCHED = {0x2018, 0x2019, 0x201C, 0x201D}
+CURLY_QUOTES = {0x2018, 0x2019, 0x201C, 0x201D}
 PROTECTED_WIDE = {0x4E00, 0x3002, 0xFF0C, 0xFF1A, 0x300C, 0x300D}
 FREQUENT_PUNCTUATION = {0x00B7, 0x2010, 0x2022, 0x2025, 0x2026, 0x2027}
 
@@ -303,7 +304,7 @@ def main() -> None:
     eaw, category = policy.eaw, policy.category
     metadata = unicode_metadata(POLICY / "UnicodeData-17.0.0.txt")
 
-    font = TTFont(FONT, lazy=False)
+    font = TTCollection(FONT, lazy=False).fonts[FACE_INDEX]
     cmap = font.getBestCmap()
     hmtx = font["hmtx"]
     cell = hmtx[cmap[0x20]][0]
@@ -340,12 +341,12 @@ def main() -> None:
     }
     assert measured_counts == GOLDEN_COUNTS, (measured_counts, GOLDEN_COUNTS)
     reported = {r.cp for r in rows}
-    assert NARROW_PATCHED.isdisjoint(reported), reported & NARROW_PATCHED
+    assert CURLY_QUOTES <= {r.cp for r in exact_two}, CURLY_QUOTES
     assert PROTECTED_WIDE.isdisjoint(reported), reported & PROTECTED_WIDE
     assert FREQUENT_PUNCTUATION <= {r.cp for r in exact_two}, FREQUENT_PUNCTUATION
     terminal_punctuation = [
         r for r in punctuation
-        if r.cp in {0x00B7, 0x2010, 0x2022, 0x2025, 0x2026, 0x2027}
+        if r.cp in CURLY_QUOTES | FREQUENT_PUNCTUATION
     ]
     context_punctuation = [
         r for r in punctuation
@@ -370,8 +371,8 @@ def main() -> None:
 
     REPORT_MD.write_text(f"""# MOTO MONO SC terminal-width audit
 
-Generated from the retained approved quote-only artifact
-`artifacts/quote-only/MOTOMonoSC-Regular.otf` by
+Generated from the retained upstream Noto Sans Mono CJK SC 2.004 source face
+`sources/noto-cjk-2.004/NotoSansCJK-Regular.ttc` (face index {FACE_INDEX}) by
 `audit_width_mismatches.py`.
 
 ## Method

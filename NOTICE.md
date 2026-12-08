@@ -27,7 +27,7 @@ directory's README.
 ## Archive boundary
 
 This repository preserves the material needed to install, audit, rebuild, and
-understand release 0.800: source inputs, policy evidence, build and verification
+understand release 1.0.0: source inputs, policy evidence, build and verification
 code, visual witnesses, documentation, licenses, and release binaries. It does
-not preserve superseded experiments, browser-specific diagnostics, development
-environments, or agent state.
+not preserve superseded quote-only builds, browser-specific diagnostics,
+development environments, or agent state.

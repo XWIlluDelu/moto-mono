@@ -2,6 +2,7 @@
 /.venv/
 /.pi-subagents/
 /agent-tooling/
+/docdoki/private/
 /previews/
 __pycache__/
 *.py[cod]

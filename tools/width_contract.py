@@ -54,8 +54,11 @@ def emoji_variation_bases() -> frozenset[int]:
 
 
 def variation_cells(codepoint: int, selector: int) -> int:
-    if selector == 0xFE0F and codepoint in emoji_variation_bases():
-        return 2
+    if codepoint in emoji_variation_bases():
+        if selector == 0xFE0E:
+            return 1
+        if selector == 0xFE0F:
+            return 2
     return codepoint_cells(codepoint)
 
 
@@ -65,8 +68,8 @@ def unicode_width_requirements(
     """Map each explicitly encoded glyph to the cell classes that select it.
 
     Format-14 variation mappings with an explicit glyph participate using the
-    base code point's width. Default UVS entries (glyph ``None``) inherit the
-    ordinary cmap and need no separate requirement.
+    variation sequence's assigned width. Default UVS entries (glyph ``None``)
+    inherit the ordinary cmap and need no separate requirement.
     """
     requirements: dict[str, dict[int, set[int]]] = defaultdict(
         lambda: defaultdict(set)

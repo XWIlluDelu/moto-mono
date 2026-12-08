@@ -1,7 +1,7 @@
 # MOTO MONO SC terminal-width audit
 
-Generated from the retained approved quote-only artifact
-`artifacts/quote-only/MOTOMonoSC-Regular.otf` by
+Generated from the retained upstream Noto Sans Mono CJK SC 2.004 source face
+`sources/noto-cjk-2.004/NotoSansCJK-Regular.ttc` (face index 7) by
 `audit_width_mismatches.py`.
 
 ## Method
@@ -27,18 +27,18 @@ Generated from the retained approved quote-only artifact
 
 ## Result
 
-- **1188** ordinary standalone code points have a potentially overflowing
+- **1192** ordinary standalone code points have a potentially overflowing
   advance.
-- **795** are the simple, high-confidence form: Ghostty allocates
+- **799** are the simple, high-confidence form: Ghostty allocates
   1 cell while the font advance is exactly 2 ASCII cells.
-- **620** of those are East Asian Width Ambiguous.
-- **17** of those are punctuation.
+- **624** of those are East Asian Width Ambiguous.
+- **21** of those are punctuation.
 
-Category totals: `So`=530, `Ll`=158, `Lu`=151, `No`=136, `Sm`=96, `Lo`=52, `Nl`=24, `Po`=19, `Pd`=7, `Sk`=6, `Sc`=5, `Lm`=4.
+Category totals: `So`=530, `Ll`=158, `Lu`=151, `No`=136, `Sm`=96, `Lo`=52, `Nl`=24, `Po`=19, `Pd`=7, `Sk`=6, `Sc`=5, `Lm`=4, `Pi`=2, `Pf`=2.
 
-EAW totals: `A`=781, `N`=352, `H`=51, `Na`=4.
+EAW totals: `A`=785, `N`=352, `H`=51, `Na`=4.
 
-## Frequent terminal/prose punctuation (6)
+## Frequent terminal/prose punctuation (10)
 
 These are the strongest candidates for a future *optional* terminal-oriented
 patch because they commonly occur in prose, logs, Markdown, and comments. Each
@@ -49,6 +49,10 @@ review: a good patch needs a narrow drawing, not merely a 500-unit advance.
 |---|:---:|---|:---:|:---:|---:|---:|
 | U+00B7 | · | MIDDLE DOT | Po | A | 1 | 2 cells (1000) |
 | U+2010 | ‐ | HYPHEN | Pd | A | 1 | 2 cells (1000) |
+| U+2018 | ‘ | LEFT SINGLE QUOTATION MARK | Pi | A | 1 | 2 cells (1000) |
+| U+2019 | ’ | RIGHT SINGLE QUOTATION MARK | Pf | A | 1 | 2 cells (1000) |
+| U+201C | “ | LEFT DOUBLE QUOTATION MARK | Pi | A | 1 | 2 cells (1000) |
+| U+201D | ” | RIGHT DOUBLE QUOTATION MARK | Pf | A | 1 | 2 cells (1000) |
 | U+2022 | • | BULLET | Po | A | 1 | 2 cells (1000) |
 | U+2025 | ‥ | TWO DOT LEADER | Po | A | 1 | 2 cells (1000) |
 | U+2026 | … | HORIZONTAL ELLIPSIS | Po | A | 1 | 2 cells (1000) |
@@ -102,6 +106,10 @@ design decision.
 | U+2010 | ‐ | HYPHEN | Pd | A | 1 | 2 cells (1000) |
 | U+2015 | ― | HORIZONTAL BAR | Pd | A | 1 | 2 cells (1000) |
 | U+2016 | ‖ | DOUBLE VERTICAL LINE | Po | A | 1 | 2 cells (1000) |
+| U+2018 | ‘ | LEFT SINGLE QUOTATION MARK | Pi | A | 1 | 2 cells (1000) |
+| U+2019 | ’ | RIGHT SINGLE QUOTATION MARK | Pf | A | 1 | 2 cells (1000) |
+| U+201C | “ | LEFT DOUBLE QUOTATION MARK | Pi | A | 1 | 2 cells (1000) |
+| U+201D | ” | RIGHT DOUBLE QUOTATION MARK | Pf | A | 1 | 2 cells (1000) |
 | U+2020 | † | DAGGER | Po | A | 1 | 2 cells (1000) |
 | U+2021 | ‡ | DOUBLE DAGGER | Po | A | 1 | 2 cells (1000) |
 | U+2022 | • | BULLET | Po | A | 1 | 2 cells (1000) |
@@ -168,11 +176,7 @@ design decision.
 | U+21CC | ⇌ | RIGHTWARDS HARPOON OVER LEFTWARDS HARPOON | So | N | 1 | 2 cells (1000) |
 | U+21D0 | ⇐ | LEFTWARDS DOUBLE ARROW | So | N | 1 | 2 cells (1000) |
 | U+21D2 | ⇒ | RIGHTWARDS DOUBLE ARROW | Sm | A | 1 | 2 cells (1000) |
-| U+21D4 | ⇔ | LEFT RIGHT DOUBLE ARROW | Sm | A | 1 | 2 cells (1000) |
-| U+21E6 | ⇦ | LEFTWARDS WHITE ARROW | So | N | 1 | 2 cells (1000) |
-| U+21E7 | ⇧ | UPWARDS WHITE ARROW | So | A | 1 | 2 cells (1000) |
-| U+21E8 | ⇨ | RIGHTWARDS WHITE ARROW | So | N | 1 | 2 cells (1000) |
 
 ## Full machine-readable inventory
 
-See [`width-mismatches.tsv`](width-mismatches.tsv) for all 1188 rows.
+See [`width-mismatches.tsv`](width-mismatches.tsv) for all 1192 rows.

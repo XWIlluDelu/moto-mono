@@ -17,10 +17,11 @@ It is evidence for the terminal-font research policy, not a Ghostty fork.
 `SHA256SUMS` covers the nine upstream policy inputs plus the derived
 `scalar-widths-17.0.bin` golden oracle consumed by the independent release
 verifier.
-The audit also locks the current quote-only inventory's aggregate counts and
-selected quote/CJK/punctuation invariants, so a policy-data change fails rather
-than silently rewriting the report. The copied Ghostty and uucode source is
-MIT-licensed; the Unicode data is covered by the retained Unicode data license.
+The audit also locks the upstream Noto Sans Mono CJK SC 2.004 source inventory's
+aggregate counts and selected quote/CJK/punctuation invariants, so a policy-data
+change fails rather than silently rewriting the report. The copied Ghostty and
+uucode source is MIT-licensed; the Unicode data is covered by the retained
+Unicode data license.
 
 ## Model boundary
 

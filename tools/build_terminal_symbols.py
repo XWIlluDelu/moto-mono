@@ -10,8 +10,11 @@ metrics with a pinned Ghostty v1.3.1 contract:
 * shared glyphs with conflicting meanings receive independent private slots;
 * the 68 common symbols in `symbol_policy.py` retain reviewed geometry, while
   other one-cell overflow is centred and horizontally fitted;
-* text/emoji variation sequences receive one-/two-cell forms where this font
-  covers the Unicode 17 base;
+* text/emoji variation sequences receive one-cell (`U+FE0E`) and two-cell
+  (`U+FE0F`) forms where this font covers the Unicode 17 base;
+* Latin combining diacritical marks (`U+0300`..`U+036F`) keep zero advance and
+  are repositioned over the preceding one-cell glyph, with `GPOS` mark anchors
+  compensated so existing anchored script/mark combinations remain invariant;
 * optional horizontal features that change terminal width are disabled, and
   three default ligatures whose runs cannot fit the contract are removed;
 * SFNT and CFF identities and fixed-pitch metadata describe the resulting font.
@@ -32,18 +35,26 @@ import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from fontTools.otlLib.builder import (
+    buildAnchor,
+    buildCoverage,
+    buildLookup,
+    buildMarkBasePosSubtable,
+    buildSingleSubstSubtable,
+)
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTCollection, TTFont
+from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables.otTraverse import dfs_base_table
 
 from symbol_policy import (
-    PLACED_OVERHANG_LIMIT, POLICY, PROTECTED_WIDE, QUOTES, Narrow,
+    MARGIN, PLACED_OVERHANG_LIMIT, POLICY, PROTECTED_WIDE, QUOTES, Narrow,
 )
 from width_contract import (
     apply_monospace_metadata, codepoint_cells, emoji_variation_bases,
-    quantized_cells, unicode_width_requirements,
+    quantized_cells, unicode_width_requirements, width_policy,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,7 +63,7 @@ SOURCES = SOURCE_ROOT / "noto-cjk-2.004"
 SOURCE_MANIFEST = SOURCE_ROOT / "SHA256SUMS"
 OUTPUT = ROOT / "artifacts/terminal-symbols"
 FAMILY = "MOTO MONO SC"
-RELEASE_VERSION = "0.800"
+RELEASE_VERSION = "1.000"
 SOURCE_VERSION = "2.004"
 PROJECT_URL = "https://github.com/XWIlluDelu/moto-mono"
 FACE_INDEX = 7  # Noto Sans Mono CJK SC in the NotoSansCJK TTC.
@@ -61,6 +72,13 @@ FACE_INDEX = 7  # Noto Sans Mono CJK SC in the NotoSansCJK TTC.
 # symbol policy. A small optical overhang preserves bold and slanted shapes;
 # anything larger is horizontally fitted to its terminal run.
 GENERIC_OVERHANG_LIMIT = 10
+COMBINING_MARK_SCALE = 0.68
+COMBINING_MARK_LOW_CLEARANCE = 70
+COMBINING_MARK_TALL_CLEARANCE = 55
+COMBINING_MARK_ASCENT_MARGIN = 12
+COMBINING_MARK_TALL_MAX_Y = 840
+SCALED_LATIN_MARKS = (0x0300, 0x0301, 0x030C)
+SHIFTED_LATIN_MARKS = (0x0304, 0x0307)
 DISABLED_HORIZONTAL_FEATURES = {
     "aalt", "dlig", "fwid", "halt", "hwid", "pwid", "qwid", "ruby",
     "twid", "vhal",
@@ -264,23 +282,64 @@ def remap(font: TTFont, codepoint: int, slot: str) -> None:
     assert changed, hex(codepoint)
 
 
+def fit_outline_to_cell(
+    font: TTFont, source: str, slot: str, cell: int
+) -> None:
+    """Clone a wide outline into a one-cell slot without overhang.
+
+    Tall pictographs and boxed/circled ideographs scale uniformly about their
+    optical centre so circles stay round and squares stay square; flat wide
+    strokes (such as U+3030 wavy dash) compress horizontally to stay legible.
+    """
+    x_min, y_min, x_max, y_max = ink_bounds(font, source)
+    width = x_max - x_min
+    height = y_max - y_min
+    if width and height >= 0.6 * width:
+        usable = cell - 2 * MARGIN
+        scale_x = min(1.0, usable / width)
+        scale_y = scale_x
+        pivot = (y_min + y_max) / 2
+        offset_y = pivot - pivot * scale_y
+    else:
+        scale_x = min(1.0, cell / width) if width else 1.0
+        scale_y = 1.0
+        offset_y = 0.0
+    offset_x = (cell - width * scale_x) / 2 - x_min * scale_x
+    outline = font.getGlyphSet()[source]
+
+    def draw(pen) -> None:
+        outline.draw(TransformPen(pen, (scale_x, 0, 0, scale_y, offset_x, offset_y)))
+
+    write_outline(font, slot, draw, cell)
+    bx0, _, bx1, _ = ink_bounds(font, slot)
+    assert bx0 >= 0 and bx1 <= cell, (source, slot, bx0, bx1, cell)
+
+
 def add_emoji_variation_mappings(
     font: TTFont,
     cell: int,
     source_cmap: dict[int, str],
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     """Add text/emoji presentation mappings for covered Unicode 17 bases."""
     cmap = font.getBestCmap()
     bases = sorted(codepoint for codepoint in emoji_variation_bases() if codepoint in cmap)
     narrow = [codepoint for codepoint in bases if codepoint_cells(codepoint) == 1]
-    slots = iter(private_slots(font, len(narrow), {source_cmap[cp] for cp in bases}))
+    wide = [codepoint for codepoint in bases if codepoint_cells(codepoint) == 2]
+    slots = iter(
+        private_slots(font, len(narrow) + len(wide), {source_cmap[cp] for cp in bases})
+    )
+    text_glyphs: dict[int, str | None] = {}
     emoji_glyphs: dict[int, str | None] = {}
     for codepoint in bases:
-        if codepoint_cells(codepoint) == 2:
+        source = source_cmap[codepoint]
+        cells = codepoint_cells(codepoint)
+        if cells == 2:
+            slot = next(slots)
+            fit_outline_to_cell(font, source, slot, cell)
+            text_glyphs[codepoint] = slot
             emoji_glyphs[codepoint] = None
             continue
-        assert codepoint_cells(codepoint) == 1, hex(codepoint)
-        source = source_cmap[codepoint]
+        assert cells == 1, hex(codepoint)
         slot = next(slots)
         copy_outline(font, source, slot, font["hmtx"][source][0])
         transform = normalize_outline_to_advance(
@@ -289,6 +348,7 @@ def add_emoji_variation_mappings(
         if transform is None:
             old_lsb = font["hmtx"][slot][1]
             font["hmtx"].metrics[slot] = (2 * cell, old_lsb)
+        text_glyphs[codepoint] = None
         emoji_glyphs[codepoint] = slot
 
     variation_tables = [table for table in font["cmap"].tables if table.format == 14]
@@ -304,9 +364,9 @@ def add_emoji_variation_mappings(
             entries[codepoint] = glyph
         uvs[selector] = sorted(entries.items())
 
-    merge(0xFE0E, {codepoint: None for codepoint in bases})
+    merge(0xFE0E, text_glyphs)
     merge(0xFE0F, emoji_glyphs)
-    return len(bases), len(narrow)
+    return len(bases), len(wide), len(narrow)
 
 
 def disable_horizontal_width_features(font: TTFont) -> int:
@@ -445,17 +505,18 @@ def normalize_outline_to_advance(
 
 def transform_mark_anchors(
     font: TTFont,
-    transforms: dict[str, tuple[float, float]],
+    transforms: dict[str, tuple[float, float, float]],
 ) -> int:
-    """Move horizontal mark/base anchors with transformed outlines."""
+    """Move mark/base anchors with transformed outlines."""
     changed = 0
 
     def move(glyph: str, anchor) -> None:
         nonlocal changed
         if anchor is None or glyph not in transforms:
             return
-        scale_x, offset_x = transforms[glyph]
+        scale_x, offset_x, offset_y = transforms[glyph]
         anchor.XCoordinate = round(anchor.XCoordinate * scale_x + offset_x)
+        anchor.YCoordinate = round(anchor.YCoordinate + offset_y)
         changed += 1
 
     for lookup in font["GPOS"].table.LookupList.Lookup:
@@ -495,7 +556,7 @@ def normalize_width_contract(
     reachable = encoded_glyphs(font) | layout_glyphs(font) | {".notdef"}
     hmtx = font["hmtx"]
     stats: Counter[str] = Counter()
-    transforms: dict[str, tuple[float, float]] = {}
+    transforms: dict[str, tuple[float, float, float]] = {}
     for glyph in font.getGlyphOrder():
         old_advance, old_lsb = hmtx[glyph]
         cells = encoded_targets.get(glyph, quantized_cells(old_advance, cell))
@@ -522,7 +583,7 @@ def normalize_width_contract(
         if transform is None:
             hmtx.metrics[glyph] = (target, old_lsb)
         else:
-            transforms[glyph] = transform
+            transforms[glyph] = (transform[0], transform[1], 0.0)
         stats[f"{cells}-cell"] += 1
         if transform is not None:
             stats["outlines-transformed"] += 1
@@ -537,6 +598,154 @@ def normalize_width_contract(
     assert not unexpected, list(unexpected.items())[:8]
     apply_monospace_metadata(font, cell)
     return stats
+
+
+def _append_lookup(
+    table, lookup: otTables.Lookup, feature_tag: str | None = None
+) -> int:
+    index = len(table.LookupList.Lookup)
+    table.LookupList.Lookup.append(lookup)
+    table.LookupList.LookupCount = len(table.LookupList.Lookup)
+    if feature_tag is not None:
+        for record in table.FeatureList.FeatureRecord:
+            if record.FeatureTag == feature_tag:
+                record.Feature.LookupListIndex.append(index)
+                record.Feature.LookupCount = len(record.Feature.LookupListIndex)
+    return index
+
+
+def normalize_combining_marks(font: TTFont, cell: int) -> tuple[int, int, int]:
+    """Centre Latin combining marks over 1-cell bases and clear tall letters.
+
+    Noto Sans Mono CJK SC stores U+0300, U+0301, and U+030C as tall Bopomofo
+    tone marks (339-422u tall) at positive X, U+0307 at positive X, and U+0304
+    centred on X=0. To fix both short (m, x) and tall (M, H, h, f, ...) Latin
+    bases without clipping hhea.ascent or altering the 257 attached Bopomofo
+    pairs:
+
+    * keep Noto's original Bopomofo tone glyphs untouched and map U+0300,
+      U+0301, and U+030C to three private Latin-proportioned zero-advance slots
+      centred over ``[-cell, 0]`` above lowercase x-height;
+    * restore the untouched Bopomofo tone glyphs after GPOS Lookup 1's Bopomofo
+      bases via one compact ``ccmp`` chaining contextual substitution;
+    * translate U+0304 and U+0307 horizontally into ``[-cell, 0]`` (dy=0) and
+      compensate U+0307's GPOS MarkAnchor X so Bopomofo Lookup 0 stays exact;
+    * add one shared GPOS Mark-to-Base lookup on ``mark`` lifting all five
+      above marks over tall 1-cell bases (actual ``base y_max + clearance``,
+      capped inside ``hhea.ascent``).
+    """
+    cmap = font.getBestCmap()
+    ascent = font["hhea"].ascent
+    m_top = ink_bounds(font, cmap[0x006D])[3]
+    low_target_y = round(m_top + COMBINING_MARK_LOW_CLEARANCE)
+    glyph_map = font.getReverseGlyphMap()
+
+    # 1. Three private Latin-proportioned slots for U+0300, U+0301, U+030C.
+    bopo_originals = {cp: cmap[cp] for cp in SCALED_LATIN_MARKS}
+    slots = private_slots(font, len(SCALED_LATIN_MARKS), set(bopo_originals.values()))
+    latin_slots = dict(zip(SCALED_LATIN_MARKS, slots))
+    for cp, slot in latin_slots.items():
+        source_glyph = bopo_originals[cp]
+        x_min, y_min, x_max, _ = ink_bounds(font, source_glyph)
+        dx = -cell / 2 - ((x_min + x_max) / 2) * COMBINING_MARK_SCALE
+        dy = low_target_y - y_min * COMBINING_MARK_SCALE
+        outline = font.getGlyphSet()[source_glyph]
+
+        def draw(pen, outline=outline, dx=dx, dy=dy) -> None:
+            outline.draw(
+                TransformPen(
+                    pen,
+                    (COMBINING_MARK_SCALE, 0, 0, COMBINING_MARK_SCALE, dx, dy),
+                )
+            )
+
+        write_outline(font, slot, draw, 0)
+        assert font["hmtx"][slot][0] == 0, (hex(cp), slot)
+        remap(font, cp, slot)
+
+    # 2. Horizontal-only shift for U+0304 and U+0307 + GPOS MarkAnchor X fix.
+    shifted_transforms: dict[str, tuple[float, float, float]] = {}
+    for cp in SHIFTED_LATIN_MARKS:
+        glyph = cmap[cp]
+        x_min, _, x_max, _ = ink_bounds(font, glyph)
+        dx = round(-cell / 2 - (x_min + x_max) / 2)
+        if dx == 0:
+            continue
+        outline = font.getGlyphSet()[glyph]
+
+        def draw(pen, outline=outline, dx=dx) -> None:
+            outline.draw(TransformPen(pen, (1, 0, 0, 1, dx, 0)))
+
+        write_outline(font, glyph, draw, 0)
+        assert font["hmtx"][glyph][0] == 0, (hex(cp), glyph)
+        shifted_transforms[glyph] = (1.0, float(dx), 0.0)
+
+    anchors_shifted = transform_mark_anchors(font, shifted_transforms)
+
+    # 3. Mark all five Latin combining glyphs as class 3 (Mark) in GDEF.
+    cmap = font.getBestCmap()
+    latin_marks = [cmap[cp] for cp in SCALED_LATIN_MARKS + SHIFTED_LATIN_MARKS]
+    gdef_classes = font["GDEF"].table.GlyphClassDef.classDefs
+    for glyph in latin_marks:
+        gdef_classes[glyph] = 3
+
+    # 4. Restore untouched Bopomofo tone glyphs after GPOS Lookup 1 bases.
+    gpos = font["GPOS"].table
+    bopo_bases = gpos.LookupList.Lookup[1].SubTable[0].BaseCoverage.glyphs
+    existing_marks = {
+        glyph
+        for lk_idx in (0, 1)
+        for glyph in gpos.LookupList.Lookup[lk_idx].SubTable[0].MarkCoverage.glyphs
+    }
+
+    gsub = font["GSUB"].table
+    single_sub = buildSingleSubstSubtable(
+        {latin_slots[cp]: bopo_originals[cp] for cp in SCALED_LATIN_MARKS}
+    )
+    single_index = _append_lookup(gsub, buildLookup([single_sub]))
+
+    chain_sub = otTables.ChainContextSubst()
+    chain_sub.Format = 3
+    chain_sub.BacktrackCoverage = [buildCoverage(bopo_bases, glyph_map)]
+    chain_sub.InputCoverage = [buildCoverage(latin_slots.values(), glyph_map)]
+    chain_sub.LookAheadCoverage = []
+    subst_record = otTables.SubstLookupRecord()
+    subst_record.SequenceIndex = 0
+    subst_record.LookupListIndex = single_index
+    chain_sub.SubstLookupRecord = [subst_record]
+    _append_lookup(gsub, buildLookup([chain_sub]), feature_tag="ccmp")
+
+    # 5. Shared GPOS Mark-to-Base lookup lifting marks over tall 1-cell cased
+    #    letters (uppercase/ascender Latin, Greek, Cyrillic; actual y_max + clearance).
+    policy = width_policy()
+    mark_bounds = {glyph: ink_bounds(font, glyph) for glyph in latin_marks}
+    max_mark_height = max(bounds[3] - bounds[1] for bounds in mark_bounds.values())
+    max_anchor_y = round(ascent - COMBINING_MARK_ASCENT_MARGIN - max_mark_height)
+
+    hmtx = font["hmtx"]
+    marks = {
+        glyph: (0, buildAnchor(-cell // 2, round(bounds[1])))
+        for glyph, bounds in mark_bounds.items()
+    }
+    bases: dict[str, dict[int, otTables.Anchor]] = {}
+    for cp, glyph in cmap.items():
+        if glyph in bases or glyph in existing_marks or hmtx[glyph][0] != cell:
+            continue
+        if policy.category(cp) not in {"Lu", "Ll", "Lt"}:
+            continue
+        bounds = optional_ink_bounds(font, glyph)
+        if bounds is None:
+            continue
+        y_max = bounds[3]
+        if y_max <= m_top + 15 or y_max > COMBINING_MARK_TALL_MAX_Y:
+            continue
+        anchor_y = min(round(y_max + COMBINING_MARK_TALL_CLEARANCE), max_anchor_y)
+        bases[glyph] = {0: buildAnchor(cell // 2, anchor_y)}
+
+    mark_base = buildMarkBasePosSubtable(marks, bases, glyph_map)
+    _append_lookup(gpos, buildLookup([mark_base]), feature_tag="mark")
+
+    return len(latin_marks), anchors_shifted, len(bases)
 
 
 def patch(source: Path, output: Path) -> None:
@@ -577,12 +786,15 @@ def patch(source: Path, output: Path) -> None:
         remap(font, entry.codepoint, slot)
 
     reviewed_slots = {font.getBestCmap()[entry.codepoint] for entry in POLICY}
-    emoji_bases, emoji_clones = add_emoji_variation_mappings(
+    emoji_bases, text_clones, emoji_clones = add_emoji_variation_mappings(
         font, cell, source_cmap
     )
     disabled_features = disable_horizontal_width_features(font)
     split_count = split_width_conflicts(font, cell)
     width_stats = normalize_width_contract(font, cell, reviewed_slots)
+    marks_repositioned, mark_anchors_shifted, tall_mark_bases = (
+        normalize_combining_marks(font, cell)
+    )
     removed_ligatures = remove_nonconserving_ccmp_ligatures(font)
 
     # Witness the whole contract on the patched face before it is written.
@@ -636,7 +848,11 @@ def patch(source: Path, output: Path) -> None:
     print(
         f"{style}: split {split_count} shared mappings; "
         f"removed {removed_ligatures} nonconserving ligatures; "
-        f"added {emoji_bases} emoji variation bases ({emoji_clones} clones); "
+        f"added {emoji_bases} emoji variation bases "
+        f"({text_clones} FE0E clones, {emoji_clones} FE0F clones); "
+        f"repositioned {marks_repositioned} combining marks "
+        f"({mark_anchors_shifted} GPOS mark anchors compensated, "
+        f"{tall_mark_bases} tall 1-cell bases anchored); "
         f"disabled {disabled_features} width features; "
         f"widths {dict(sorted(width_stats.items()))}"
     )
